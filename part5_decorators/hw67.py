@@ -37,10 +37,10 @@ class CircuitBreaker:
     ):
         validation_errors: list[ValueError] = []
 
-        if type(critical_count) is not int or critical_count <= 0:
+        if not self._is_positive_int(critical_count):
             validation_errors.append(ValueError(INVALID_CRITICAL_COUNT))
 
-        if type(time_to_recover) is not int or time_to_recover <= 0:
+        if not self._is_positive_int(time_to_recover):
             validation_errors.append(ValueError(INVALID_RECOVERY_TIME))
 
         if not isinstance(triggers_on, type) or not issubclass(triggers_on, Exception):
@@ -62,31 +62,54 @@ class CircuitBreaker:
         def wrapper(*args: P.args, **kwargs: P.kwargs) -> R_co:
             now = datetime.now(UTC)
             func_name = f"{func.__module__}.{func.__name__}"
+            self._enforce_block_policy(now, func_name)
+            return self._call_with_breaker(func, func_name, *args, **kwargs)
 
-            if self._blocked_until is not None and self._blocked_at is not None:
-                if now < self._blocked_until:
-                    raise BreakerError(func_name, self._blocked_at)
-                self._blocked_at = None
-                self._blocked_until = None
-                self._failed_streak = 0
+        return cast("CallableWithMeta[P, R_co]", wrapper)
 
-            try:
-                result = func(*args, **kwargs)
-            except Exception as error:
-                if isinstance(error, self._triggers_on):
-                    self._failed_streak += 1
-                    if self._failed_streak >= self._critical_count:
-                        blocked_at = datetime.now(UTC)
-                        self._blocked_at = blocked_at
-                        self._blocked_until = blocked_at + timedelta(seconds=self._time_to_recover)
-                        self._failed_streak = 0
-                        raise BreakerError(func_name, blocked_at) from error
+    def _call_with_breaker(
+        self,
+        func: CallableWithMeta[..., R_co],
+        func_name: str,
+        *args: Any,
+        **kwargs: Any,
+    ) -> R_co:
+        try:
+            result = func(*args, **kwargs)
+        except self._triggers_on as error:
+            self._failed_streak += 1
+            if self._failed_streak < self._critical_count:
                 raise
-
+            breaker_error = self._activate_block(func_name)
+            raise breaker_error from error
+        else:
             self._failed_streak = 0
             return result
 
-        return cast("CallableWithMeta[P, R_co]", wrapper)
+    def _is_positive_int(self, value: object) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+    def _clear_block_state(self) -> None:
+        self._blocked_at = None
+        self._blocked_until = None
+        self._failed_streak = 0
+
+    def _activate_block(self, func_name: str) -> BreakerError:
+        blocked_at = datetime.now(UTC)
+        self._blocked_at = blocked_at
+        self._blocked_until = blocked_at + timedelta(seconds=self._time_to_recover)
+        self._failed_streak = 0
+        return BreakerError(func_name, blocked_at)
+
+    def _enforce_block_policy(self, now: datetime, func_name: str) -> None:
+        blocked_until = self._blocked_until
+        blocked_at = self._blocked_at
+        if blocked_until is None or blocked_at is None:
+            return
+        if now >= blocked_until:
+            self._clear_block_state()
+            return
+        raise BreakerError(func_name, blocked_at)
 
 
 circuit_breaker = CircuitBreaker(5, 30, Exception)
