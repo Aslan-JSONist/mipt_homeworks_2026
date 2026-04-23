@@ -6,6 +6,7 @@ from part4_oop.interfaces import Cache, HasCache, Policy, Storage
 
 K = TypeVar("K")
 V = TypeVar("V")
+AnyCacheInstance = HasCache[str, Any] | None
 
 
 @dataclass
@@ -149,7 +150,7 @@ class CachedProperty[V]:
         self._func = func
         self._cache_key = f"cached_property:{func.__name__}"
 
-    def __get__(self, instance: HasCache[str, V] | None, owner: type[Any]) -> V | Self:
+    def __get__(self, instance: AnyCacheInstance, owner: type[Any]) -> V | Self:
         if instance is None:
             return self
 
