@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, TypeVar
+from typing import Any, Self, TypeVar, cast
 
 from part4_oop.interfaces import Cache, HasCache, Policy, Storage
 
@@ -99,7 +99,7 @@ class LFUPolicy(Policy[K]):
         if not keys_for_evict:
             return None
 
-        return min(keys_for_evict, key=self._key_counter.get)
+        return min(keys_for_evict, key=lambda key: self._key_counter[key])
 
     def remove_key(self, key: K) -> None:
         self._key_counter.pop(key, None)
@@ -149,13 +149,12 @@ class CachedProperty[V]:
         self._func = func
         self._cache_key = f"cached_property:{func.__name__}"
 
-    def __get__(self, instance: HasCache[Any, Any] | None, owner: type) -> V | "CachedProperty[V]":
+    def __get__(self, instance: HasCache[str, V] | None, owner: type[Any]) -> V | Self:
         if instance is None:
             return self
 
         if instance.cache.exists(self._cache_key):
-            cached_value = instance.cache.get(self._cache_key)
-            return cached_value
+            return cast("V", instance.cache.get(self._cache_key))
 
         value = self._func(instance)
         instance.cache.set(self._cache_key, value)
